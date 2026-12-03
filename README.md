@@ -2,21 +2,27 @@
 
 A native GTK 4 desktop app for reviewing generated development files in your Linux home folder.
 
-## Run locally
+## Install on Linux
 
 Install Python 3.10 or newer, PyGObject and GTK 4. On Fedora the packages are
 `python3-gobject` and `gtk4`. On Debian or Ubuntu they are `python3-gi` and
-`gir1.2-gtk-4.0`. Run from the checkout using your system Python.
+`gir1.2-gtk-4.0`. Use your system Python to install the app for your account.
 
 ```sh
-python3 devcleaner.py
+python3 install.py
 ```
+
+Open **devCleaner** from your application menu. Run the installer again to
+update an existing installation. Use `python3 install.py --uninstall` to
+remove it, or run `python3 devcleaner.py` from the checkout to try it without
+installing.
 
 ## Scan and clean up
 
-Click **Scan home**, review the paths and per-item sizes, then tick the items
-you want to remove. **Review cleanup** opens a confirmation before moving
-selected folders to your desktop Trash or permanently removing selected images.
+Click **Scan home**. Search by path or filter by category, then review the per-item
+sizes and select what to remove. Selections stay checked while you change filters.
+**Review cleanup** lists every selected item before moving folders to your desktop
+Trash or permanently removing selected images.
 Folders in Trash still occupy disk space until you empty the Trash.
 
 - Detects `node_modules`, Python virtual environments through `pyvenv.cfg`,
