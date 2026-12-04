@@ -2,6 +2,16 @@
 
 A native GTK 4 desktop app for reviewing generated development files in your Linux home folder.
 
+## Screenshots
+
+**Scan results** with sample folders, a Docker image, and two selected items.
+
+![devCleaner scan results showing item sizes, search, category filters, and the selection total](docs/screenshots/scan-results.png)
+
+**Cleanup review** showing the selected folders before they move to Trash.
+
+![devCleaner cleanup review dialog listing two selected folders and a Move to Trash button](docs/screenshots/cleanup-review.png)
+
 ## Install on Linux
 
 Install Python 3.10 or newer, PyGObject and GTK 4. On Fedora the packages are
