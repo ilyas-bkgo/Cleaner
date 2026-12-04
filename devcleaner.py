@@ -16,51 +16,71 @@ from cleaner import CATEGORIES, cleanup, docker_images, scan_home
 
 APP_ID = "io.github.ilyas_bkgo.DevCleaner"
 
-CSS = b"""
-@define-color ink #e8edf4;
-@define-color muted #a4b2c5;
-@define-color line #2c3b50;
-@define-color accent #9de8cb;
+FILTERS = (
+    ("All results", "view-grid-symbolic"),
+    ("Node modules", "package-x-generic-symbolic"),
+    ("Virtual environments", "folder-symbolic"),
+    ("Python bytecode", "text-x-generic-symbolic"),
+    ("Old caches", "document-open-recent-symbolic"),
+    ("Docker images", "drive-harddisk-symbolic"),
+)
 
-window.cleaner { background: #111822; color: @ink; }
-.cleaner headerbar { background: #151e2b; color: @ink; border-bottom: 1px solid @line; }
+CSS = b"""
+@define-color ink #f0efed;
+@define-color muted #b4b4af;
+@define-color line #3e4140;
+@define-color accent #dce9d6;
+
+window.cleaner { background: #191b1c; color: @ink; font-family: Cantarell, sans-serif; }
+.cleaner headerbar { background: #242626; color: @ink; border-bottom: 1px solid @line; }
 .brand { font-weight: 800; letter-spacing: 0.4px; }
+.sidebar { background: #252727; border-right: 1px solid @line; padding: 20px 12px; }
+.sidebar-title, .eyebrow { color: @muted; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; }
+.sidebar-title, .scope { margin: 0 8px; }
+.sidebar button { background: transparent; color: @ink; border: 1px solid transparent;
+    box-shadow: none; padding: 8px; border-radius: 8px; font-weight: 600; }
+.sidebar button:hover { background: #333736; }
+.sidebar button:checked { background: #393e3a; border-color: #555e54; color: #eaf4e5; }
 .hero {
-    background: linear-gradient(112deg, #1c2f42, #192639 68%, #172330);
-    border: 1px solid #34485f;
-    border-radius: 18px;
-    padding: 22px 24px;
+    background: linear-gradient(115deg, #202521 8%, #262e2a 60%, #46554c);
+    border: 1px solid #49564d; border-radius: 15px; padding: 17px 20px;
 }
-.eyebrow { color: #b8c9de; font-size: 11px; font-weight: 800; letter-spacing: 2px; }
-.headline { font-family: "C059", serif; font-size: 34px; font-weight: bold; }
-.meter { border-left: 1px solid #3a5268; padding-left: 22px; }
-.metric { font-family: monospace; font-size: 29px; font-weight: 800; color: @accent; }
+.headline { font-size: 30px; font-weight: 800; letter-spacing: -0.5px; }
+.hero-icon { background: #35413a; color: #e2e9dd; border: 1px solid #627167;
+    padding: 11px; border-radius: 999px; }
+.hero-large { background: #dce9d6; color: #27392c; padding: 14px; }
 .muted { color: @muted; }
-.section { font-size: 17px; font-weight: 800; }
-.results { background: #161f2c; border: 1px solid @line; border-radius: 13px; }
+.section { font-size: 17px; font-weight: 750; }
+.stat { border-radius: 11px; color: #222a25; padding: 10px 12px; }
+.stat.disk { background: #d6e1eb; }
+.stat.folders { background: #dce9d6; }
+.stat.docker { background: #f6e8b7; }
+.stat.selection { background: #e7def0; }
+.stat-value { font-size: 21px; font-weight: 850; }
+.stat-label { font-size: 12px; font-weight: 650; }
+.results { background: #212323; border: 1px solid @line; border-radius: 11px; }
 .results list { background: transparent; color: @ink; }
-.table-head { background: #1c2838; color: #b8c9de; padding: 9px 16px; font-size: 11px;
-    font-weight: 800; letter-spacing: 1.2px; border-bottom: 1px solid @line; }
-.result { padding: 8px 15px; border-bottom: 1px solid #273549; }
-.result:hover { background: #213047; }
-.result.picked { background: #1d383c; }
-.kind { font-weight: 700; color: #bac9df; font-size: 12px; }
+.table-head { background: #292c2b; color: #c3c7c1; padding: 8px 14px; font-size: 11px;
+    font-weight: 750; letter-spacing: 1.1px; border-bottom: 1px solid @line; }
+.result { padding: 7px 13px; border-bottom: 1px solid #343735; }
+.result:hover { background: #303632; }
+.result.picked { background: #344138; }
+.kind { font-weight: 750; color: #c5cec5; font-size: 12px; }
 .path, .size { font-family: monospace; }
 .size { font-weight: bold; color: @accent; }
-.scan { background: @accent; color: #142821; font-weight: 800; padding: 7px 16px; }
-.scan:hover { background: #baf5dd; }
-.cleaner searchentry, .cleaner dropdown button, .cleaner .footer button {
-    background: #1b2839; color: @ink; border: 1px solid #3d5067;
+.scan { background: @accent; color: #233128; font-weight: 800; padding: 6px 14px; }
+.scan:hover { background: #edf7e9; }
+.cleaner searchentry, .cleaner .footer button {
+    background: #292c2b; color: @ink; border: 1px solid #494d49;
 }
-.cleaner dropdown button:hover, .cleaner .footer button:hover { background: #273b52; }
-.cleaner .footer .review { background: #264d49; color: #ddfff2; border-color: #4a8075; }
-.cleaner .footer .review:hover { background: #33635b; }
-.cleaner searchentry:disabled, .cleaner dropdown button:disabled, .cleaner .footer button:disabled {
-    background: #19222e; color: #8291a4; border-color: #293749;
+.cleaner .footer button:hover { background: #393f3a; }
+.cleaner .footer .review { background: #dce9d6; color: #233128; border-color: #dce9d6; }
+.cleaner .footer .review:hover { background: #edf7e9; }
+.cleaner searchentry:disabled, .cleaner .footer button:disabled, .scan:disabled {
+    background: #282a29; color: #969b96; border-color: #393d39;
 }
-.scan:disabled { background: #2a3d49; color: #b0becd; }
-.cleaner :focus-visible { outline: 2px solid @accent; outline-offset: -2px; }
-.footer { padding-top: 11px; border-top: 1px solid @line; }
+.cleaner :focus-visible { outline: 2px solid #b9d2b3; outline-offset: -2px; }
+.footer { padding-top: 9px; border-top: 1px solid @line; }
 .empty-icon { color: @accent; }
 .empty-title { font-weight: 800; font-size: 17px; }
 """
@@ -90,6 +110,7 @@ class CleanerApp(Gtk.Application):
         self.busy = False
         self.scanned = False
         self.query = ""
+        self.category = None
 
     def do_activate(self):
         if self.get_active_window():
@@ -105,61 +126,70 @@ class CleanerApp(Gtk.Application):
         self.window = Gtk.ApplicationWindow(application=self, title="devCleaner")
         self.window.add_css_class("cleaner")
         self.window.set_icon_name("drive-harddisk")
-        self.window.set_default_size(900, 660)
+        self.window.set_default_size(1060, 740)
         header = Gtk.HeaderBar()
         brand = Gtk.Box(spacing=8)
         brand.append(Gtk.Image.new_from_icon_name("drive-harddisk-symbolic"))
         brand.append(label("devCleaner", "brand"))
-        header.set_title_widget(brand)
+        header.pack_start(brand)
+        self.search = Gtk.SearchEntry(width_chars=28, placeholder_text="Search names or paths…")
+        self.search.update_property([Gtk.AccessibleProperty.LABEL], ["Search scan results"])
+        self.search.connect("search-changed", self.update_filter)
+        header.set_title_widget(self.search)
         self.window.set_titlebar(header)
 
-        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=13)
+        layout = Gtk.Box()
+        self.window.set_child(layout)
+        layout.append(self.build_sidebar())
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11, hexpand=True)
         for side in ("top", "bottom", "start", "end"):
-            getattr(main, f"set_margin_{side}")(20)
-        self.window.set_child(main)
+            getattr(main, f"set_margin_{side}")(16)
+        layout.append(main)
 
-        hero = Gtk.Box(spacing=22)
+        hero = Gtk.Box(spacing=16)
         hero.add_css_class("hero")
-        main.append(hero)
         intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
-        intro.append(label("LOCAL STORAGE", "eyebrow"))
-        intro.append(label("Developer cleanup", "headline"))
-        scope = label(str(self.home), "path", "muted")
-        scope.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        scope.set_tooltip_text(str(self.home))
-        intro.append(scope)
-        hero.append(intro)
-        totals = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, valign=Gtk.Align.CENTER)
-        totals.add_css_class("meter")
-        totals.append(label("FOLDER DISK USAGE", "eyebrow"))
-        self.metric = label("—", "metric")
-        totals.append(self.metric)
-        self.tally = label("Scan to measure disk usage", "muted")
-        totals.append(self.tally)
-        hero.append(totals)
-
-        toolbar = Gtk.Box(spacing=9)
-        title = label("Scan results", "section")
-        title.set_hexpand(True)
-        toolbar.append(title)
-        self.spinner = Gtk.Spinner()
-        toolbar.append(self.spinner)
+        intro.append(label("STORAGE OVERVIEW", "eyebrow"))
+        headline = label("Developer cleanup", "headline")
+        headline.set_wrap(True)
+        intro.append(headline)
+        detail = label("Find generated files and choose what to clear.", "muted")
+        detail.set_wrap(True)
+        intro.append(detail)
+        actions = Gtk.Box(spacing=8, margin_top=4)
         self.scan = Gtk.Button(label="Scan home")
         self.scan.add_css_class("scan")
         self.scan.connect("clicked", self.start_scan)
-        toolbar.append(self.scan)
-        main.append(toolbar)
+        actions.append(self.scan)
+        self.spinner = Gtk.Spinner()
+        actions.append(self.spinner)
+        intro.append(actions)
+        hero.append(intro)
+        artwork = Gtk.Grid(column_spacing=6, row_spacing=6, valign=Gtk.Align.CENTER)
+        for symbol, col, row, large in (
+            ("folder-symbolic", 0, 0, False),
+            ("drive-harddisk-symbolic", 1, 0, True),
+            ("package-x-generic-symbolic", 0, 1, False),
+            ("document-open-recent-symbolic", 2, 1, False),
+        ):
+            image = Gtk.Image.new_from_icon_name(symbol)
+            image.set_pixel_size(31 if large else 18)
+            image.add_css_class("hero-icon")
+            if large:
+                image.add_css_class("hero-large")
+            artwork.attach(image, col, row, 1, 2 if large else 1)
+        hero.append(artwork)
+        main.append(hero)
 
-        filters = Gtk.Box(spacing=8)
-        self.search = Gtk.SearchEntry(hexpand=True, placeholder_text="Search names or paths…")
-        self.search.update_property([Gtk.AccessibleProperty.LABEL], ["Search scan results"])
-        self.search.connect("search-changed", self.update_filter)
-        filters.append(self.search)
-        self.filter = Gtk.DropDown.new_from_strings(["All categories", *CATEGORIES])
-        self.filter.update_property([Gtk.AccessibleProperty.LABEL], ["Filter by category"])
-        self.filter.connect("notify::selected", self.update_filter)
-        filters.append(self.filter)
-        main.append(filters)
+        stats = Gtk.Box(spacing=9, homogeneous=True)
+        self.metric = self.add_stat(stats, "Folder disk usage", "disk", "drive-harddisk-symbolic")
+        self.folder_count = self.add_stat(stats, "Folders found", "folders", "folder-symbolic")
+        self.image_count = self.add_stat(stats, "Docker images", "docker", "package-x-generic-symbolic")
+        self.selected_count = self.add_stat(stats, "Selected items", "selection", "object-select-symbolic")
+        main.append(stats)
+
+        self.results_title = label("Scan results", "section")
+        main.append(self.results_title)
 
         table = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         table.add_css_class("results")
@@ -214,6 +244,55 @@ class CleanerApp(Gtk.Application):
         self.update_empty()
         self.update_controls()
         self.window.present()
+
+    def build_sidebar(self):
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, width_request=176)
+        sidebar.add_css_class("sidebar")
+        sidebar.append(label("SCAN CATEGORIES", "sidebar-title"))
+        group = None
+        for (title, icon), category in zip(FILTERS, (None, *CATEGORIES)):
+            button = Gtk.ToggleButton()
+            row = Gtk.Box(spacing=8)
+            row.append(Gtk.Image.new_from_icon_name(icon))
+            row.append(label(title))
+            button.set_child(row)
+            if group is None:
+                group = button
+                button.set_active(True)
+            else:
+                button.set_group(group)
+            button.connect("toggled", self.change_category, category)
+            sidebar.append(button)
+        spacer = Gtk.Box(vexpand=True)
+        sidebar.append(spacer)
+        sidebar.append(label("SCAN LOCATION", "sidebar-title"))
+        scope = label(str(self.home), "path", "muted", "scope")
+        scope.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        scope.set_tooltip_text(str(self.home))
+        sidebar.append(scope)
+        return sidebar
+
+    @staticmethod
+    def add_stat(container, title, style, symbol):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        card.add_css_class("stat")
+        card.add_css_class(style)
+        icon = Gtk.Image.new_from_icon_name(symbol)
+        icon.set_halign(Gtk.Align.START)
+        card.append(icon)
+        value = label("—", "stat-value")
+        card.append(value)
+        caption = label(title, "stat-label")
+        caption.set_wrap(True)
+        card.append(caption)
+        container.append(card)
+        return value
+
+    def change_category(self, button, category):
+        if button.get_active():
+            self.category = category
+            self.results_title.set_text(category or "Scan results")
+            self.update_filter()
 
     def set_busy(self, busy):
         self.busy = busy
@@ -301,13 +380,13 @@ class CleanerApp(Gtk.Application):
             self.results.append(row)
         folders = [item for item in items if item.identity is not None]
         self.metric.set_text(pretty(sum(item.size for item in folders)))
-        self.tally.set_text(f"{len(folders)} folders · {len(items) - len(folders)} Docker images")
+        self.folder_count.set_text(str(len(folders)))
+        self.image_count.set_text(str(len(items) - len(folders)) if self.engine else "—")
         self.update_empty()
         self.update_controls()
 
     def visible_row(self, row):
-        category = self.filter.get_selected()
-        return (category == 0 or row.item.category == CATEGORIES[category - 1]) and self.query in row.search_text
+        return (self.category is None or row.item.category == self.category) and self.query in row.search_text
 
     def update_filter(self, *_args):
         self.query = self.search.get_text().strip().casefold()
@@ -319,7 +398,7 @@ class CleanerApp(Gtk.Application):
             title, detail = "Scanning your home folder…", "This may take a moment on large drives."
         elif not self.scanned:
             title, detail = "Ready to scan", "Find dependencies, Python environments, caches, and Docker images."
-        elif self.query or self.filter.get_selected():
+        elif self.query or self.category:
             title, detail = "No matching items", "Try a different search or category."
         else:
             title, detail = "No cleanup candidates", "Run another scan when you want to check again."
@@ -348,7 +427,7 @@ class CleanerApp(Gtk.Application):
         self.scan.set_sensitive(not self.busy)
         self.results.set_sensitive(not self.busy)
         self.search.set_sensitive(bool(self.items))
-        self.filter.set_sensitive(bool(self.items))
+        self.selected_count.set_text(str(selected))
         self.clear.set_sensitive(bool(selected) and not self.busy)
         self.remove.set_sensitive(bool(selected) and not self.busy)
 
@@ -366,6 +445,7 @@ class CleanerApp(Gtk.Application):
         if images:
             actions.append(f"Permanently remove {images} selected dangling Docker image(s).")
         dialog = Gtk.Dialog(title="Review cleanup", transient_for=self.window, modal=True)
+        dialog.add_css_class("cleaner")
         dialog.set_default_size(575, 350)
         panel = dialog.get_content_area()
         panel.set_spacing(12)
@@ -375,6 +455,7 @@ class CleanerApp(Gtk.Application):
         instructions.set_wrap(True)
         panel.append(instructions)
         review = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        review.add_css_class("results")
         for item in selected:
             path = label(self.location(item, self.home), "path")
             path.set_wrap(True)

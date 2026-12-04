@@ -6,7 +6,7 @@ A native GTK 4 desktop app for reviewing generated development files in your Lin
 
 **Scan results** with sample folders, a Docker image, and two selected items.
 
-![devCleaner scan results showing item sizes, search, category filters, and the selection total](docs/screenshots/scan-results.png)
+![devCleaner dashboard showing the category sidebar, pastel summary cards, and selected scan results](docs/screenshots/scan-results.png)
 
 **Cleanup review** showing the selected folders before they move to Trash.
 
@@ -29,7 +29,7 @@ installing.
 
 ## Scan and clean up
 
-Click **Scan home**. Search by path or filter by category, then review the per-item
+Click **Scan home**. Search by path or choose a category in the sidebar, then review the per-item
 sizes and select what to remove. Selections stay checked while you change filters.
 **Review cleanup** lists every selected item before moving folders to your desktop
 Trash or permanently removing selected images.
