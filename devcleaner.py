@@ -34,63 +34,98 @@ SORTS = (
 )
 
 CSS = b"""
-@define-color ink #f0efed;
-@define-color muted #b4b4af;
-@define-color line #3e4140;
-@define-color accent #dce9d6;
+@define-color canvas #0b0b0e;
+@define-color panel #121216;
+@define-color raised #1a1a20;
+@define-color ink #f1f1f5;
+@define-color muted #a8a8b5;
+@define-color line #2b2b34;
+@define-color focus #a2adff;
+@define-color metal #e5e5ec;
 
-window.cleaner { background: #191b1c; color: @ink; font-family: Cantarell, sans-serif; }
-.cleaner headerbar { background: #242626; color: @ink; border-bottom: 1px solid @line; }
+window.cleaner { background: @canvas; color: @ink; font-family: Cantarell, sans-serif; }
+.cleaner headerbar { background: #101014; color: @ink; border-bottom: 1px solid @line; }
 .brand { font-weight: 800; letter-spacing: 0.4px; }
-.sidebar { background: #252727; border-right: 1px solid @line; padding: 20px 12px; }
-.sidebar-title, .eyebrow { color: @muted; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; }
+.sidebar { background: #101014; border-right: 1px solid @line; padding: 20px 12px; }
+.sidebar-title { color: @muted; font-size: 11px; font-weight: 800; letter-spacing: 1.4px; }
 .sidebar-title, .scope { margin: 0 8px; }
-.sidebar button { background: transparent; color: @ink; border: 1px solid transparent;
-    box-shadow: none; padding: 8px; border-radius: 8px; font-weight: 600; }
-.sidebar button:hover { background: #333736; }
-.sidebar button:checked { background: #393e3a; border-color: #555e54; color: #eaf4e5; }
+
+.cleaner button {
+    background: @panel; color: @ink; border: 1px solid @line;
+    border-radius: 7px; box-shadow: none; padding: 5px 11px;
+}
+.cleaner button:hover { background: #23232b; border-color: #494954; }
+.cleaner button:active { background: #1a1a20; }
+.cleaner button:disabled { background: #151519; color: #858591; border-color: #24242c; }
+.cleaner windowcontrols button {
+    background: transparent; border-color: transparent; padding: 0; min-width: 28px; min-height: 28px;
+}
+.cleaner windowcontrols button:hover { background: #23232b; }
+.cleaner .sidebar button { background: transparent; border-color: transparent; padding: 8px; }
+.cleaner .sidebar button:hover { background: #1b1b22; }
+.cleaner .sidebar button:checked { background: #211f31; border-color: #3d3858; color: #efecff; }
+.cleaner .sidebar button:checked image { color: @focus; }
+
 .hero {
-    background: linear-gradient(115deg, #202521 8%, #262e2a 60%, #46554c);
-    border: 1px solid #49564d; border-radius: 15px; padding: 10px 15px;
+    background: linear-gradient(115deg, #17171d 0%, #141418 68%, #20202d 100%);
+    border: 1px solid #35353f; border-radius: 12px; padding: 10px 15px;
+    box-shadow: inset 0 1px alpha(white, 0.05);
 }
 .headline { font-size: 23px; font-weight: 800; letter-spacing: -0.5px; }
 .muted { color: @muted; }
 .section { font-size: 17px; font-weight: 750; }
-.stat { border-radius: 11px; color: #222a25; padding: 10px 12px; }
-.stat.disk { background: #d6e1eb; }
-.stat.folders { background: #dce9d6; }
-.stat.docker { background: #f6e8b7; }
-.stat.selection { background: #e7def0; }
+.stat {
+    background: @panel; color: @ink; border: 1px solid @line; border-radius: 9px;
+    padding: 9px 12px; box-shadow: inset 0 1px alpha(white, 0.045);
+}
+.stat image { color: @muted; }
+.stat.disk { background: linear-gradient(150deg, #222231, #15151b 65%); border-color: #424255; }
+.stat.disk image, .stat.selection image { color: @focus; }
 .stat-value { font-size: 21px; font-weight: 850; }
-.stat-label { font-size: 12px; font-weight: 650; }
-.results { background: #212323; border: 1px solid @line; border-radius: 11px; }
+.stat-label { color: @muted; font-size: 12px; font-weight: 650; }
+
+.results { background: @panel; border: 1px solid @line; border-radius: 9px; }
 .results list { background: transparent; color: @ink; }
-.table-head { background: #292c2b; color: #c3c7c1; padding: 8px 14px; font-size: 11px;
-    font-weight: 750; letter-spacing: 1.1px; border-bottom: 1px solid @line; }
-.column-button { background: transparent; color: @ink; box-shadow: none; border: 0; padding: 2px; }
-.column-button:hover { background: #393f3a; }
+.table-head { background: #17171d; color: @muted; padding: 7px 14px; font-size: 11px;
+    font-weight: 750; letter-spacing: 0.8px; border-bottom: 1px solid @line; }
+.cleaner .column-button { background: transparent; color: @muted; border-color: transparent; padding: 3px; }
+.cleaner .column-button:hover { background: #24242d; color: @ink; }
+.cleaner .column-button.sorted { color: #c4caff; }
 .project-name { font-weight: 800; }
 .item-path { font-size: 11px; }
-.result { padding: 7px 13px; border-bottom: 1px solid #343735; }
-.result:hover { background: #303632; }
-.result.picked { background: #344138; }
-.kind { font-weight: 750; color: #c5cec5; font-size: 12px; }
+.result { padding: 7px 13px; border-bottom: 1px solid #25252e; }
+.result:hover { background: #1c1c24; }
+.result.picked { background: #212238; box-shadow: inset 2px 0 #818ae0; }
+.result.picked:hover { background: #292a43; }
+.kind { font-weight: 700; color: #bebeca; font-size: 12px; }
 .path, .size { font-family: monospace; }
-.size { font-weight: bold; color: @accent; }
-.scan { background: @accent; color: #233128; font-weight: 800; padding: 6px 14px; }
-.scan:hover { background: #edf7e9; }
-.cleaner searchentry, .cleaner .footer button {
-    background: #292c2b; color: @ink; border: 1px solid #494d49;
+.size { font-weight: bold; color: @metal; }
+
+.cleaner .scan, .cleaner .review {
+    background: linear-gradient(180deg, #f6f6f9, #dadae4); color: #14141c;
+    border-color: #eeeef5; font-weight: 800;
 }
-.cleaner .footer button:hover { background: #393f3a; }
-.cleaner .footer .review { background: #dce9d6; color: #233128; border-color: #dce9d6; }
-.cleaner .footer .review:hover { background: #edf7e9; }
-.cleaner searchentry:disabled, .cleaner .footer button:disabled, .scan:disabled {
-    background: #282a29; color: #969b96; border-color: #393d39;
+.cleaner .scan:hover, .cleaner .review:hover { background: #ffffff; border-color: #ffffff; }
+.cleaner .scan:active, .cleaner .review:active { background: #c5c6d3; }
+.cleaner .scan:disabled, .cleaner .review:disabled {
+    background: #1a1a20; color: #858591; border-color: @line;
 }
-.cleaner :focus-visible { outline: 2px solid #b9d2b3; outline-offset: -2px; }
+.cleaner button.destructive-action { background: #602333; color: #ffe8ec; border-color: #a14659; }
+.cleaner button.destructive-action:hover { background: #792c40; border-color: #bc6273; }
+.cleaner button.destructive-action:disabled { background: #21191d; color: #a08991; border-color: #3a2b31; }
+.cleaner searchentry, .cleaner entry, .cleaner textview text {
+    background: #0d0d11; color: @ink; border-color: #353540;
+}
+.cleaner searchentry:disabled { color: #858591; }
+.cleaner checkbutton check { background: #131319; border-color: #646473; }
+.cleaner checkbutton check:checked, .cleaner checkbutton check:indeterminate {
+    background: #a2adff; color: #17172c; border-color: #a2adff;
+}
+.cleaner checkbutton check:disabled { opacity: 0.55; }
+.cleaner progressbar progress { background: #a2adff; border-color: #a2adff; }
+.cleaner :focus-visible { outline: 2px solid @focus; outline-offset: -2px; }
 .footer { padding-top: 9px; border-top: 1px solid @line; }
-.empty-icon { color: @accent; }
+.empty-icon { color: @focus; }
 .empty-title { font-weight: 800; font-size: 17px; }
 """
 
@@ -200,8 +235,8 @@ class CleanerApp(Gtk.Application):
 
         stats = Gtk.Box(spacing=9, homogeneous=True)
         self.metric = self.add_stat(stats, "Estimated reclaimable · folders", "disk", "drive-harddisk-symbolic")
-        self.folder_count = self.add_stat(stats, "Folders found", "folders", "folder-symbolic")
-        self.image_count = self.add_stat(stats, "Docker images", "docker", "package-x-generic-symbolic")
+        self.folder_count = self.add_stat(stats, "Folders found", None, "folder-symbolic")
+        self.image_count = self.add_stat(stats, "Docker images", None, "package-x-generic-symbolic")
         self.selected_count = self.add_stat(stats, "Selected items", "selection", "object-select-symbolic")
         main.append(stats)
 
@@ -312,7 +347,8 @@ class CleanerApp(Gtk.Application):
     def add_stat(container, title, style, symbol):
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         card.add_css_class("stat")
-        card.add_css_class(style)
+        if style:
+            card.add_css_class(style)
         icon = Gtk.Image.new_from_icon_name(symbol)
         icon.set_halign(Gtk.Align.START)
         card.append(icon)
@@ -438,7 +474,12 @@ class CleanerApp(Gtk.Application):
     def update_sort_labels(self):
         for index, (title, _, _) in enumerate(SORTS):
             suffix = (" ↓" if self.descending else " ↑") if index == self.sort_column else ""
-            self.sort_buttons[index].set_label(title + suffix)
+            button = self.sort_buttons[index]
+            button.set_label(title + suffix)
+            if index == self.sort_column:
+                button.add_css_class("sorted")
+            else:
+                button.remove_css_class("sorted")
 
     def show_items(self, items):
         for row, _check in self.rows.values():
