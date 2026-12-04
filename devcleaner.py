@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Native GTK desktop interface for devCleaner."""
 
+import json
+import os
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from subprocess import TimeoutExpired
+from tempfile import NamedTemporaryFile
+from threading import Event
 
 import gi
 
@@ -12,17 +17,20 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from cleaner import CATEGORIES, cleanup, docker_images, scan_home
+from cleaner import CATEGORIES, RECENT_AGE, ScanCancelled, cleanup, docker_images, open_absolute, scan_home
 
 APP_ID = "io.github.ilyas_bkgo.DevCleaner"
 
-FILTERS = (
-    ("All results", "view-grid-symbolic"),
-    ("Node modules", "package-x-generic-symbolic"),
-    ("Virtual environments", "folder-symbolic"),
-    ("Python bytecode", "text-x-generic-symbolic"),
-    ("Old caches", "document-open-recent-symbolic"),
-    ("Docker images", "drive-harddisk-symbolic"),
+FILTER_ICONS = (
+    "view-grid-symbolic", "package-x-generic-symbolic", "folder-symbolic",
+    "text-x-generic-symbolic", "document-open-recent-symbolic", "system-run-symbolic",
+    "folder-symbolic", "system-run-symbolic", "drive-harddisk-symbolic",
+)
+SORTS = (
+    ("Project / Location", lambda item: item.name.casefold(), 0),
+    ("Type", lambda item: item.category, 148),
+    ("Last modified", lambda item: item.modified, 120),
+    ("Size", lambda item: item.size, 99),
 )
 
 CSS = b"""
@@ -43,12 +51,9 @@ window.cleaner { background: #191b1c; color: @ink; font-family: Cantarell, sans-
 .sidebar button:checked { background: #393e3a; border-color: #555e54; color: #eaf4e5; }
 .hero {
     background: linear-gradient(115deg, #202521 8%, #262e2a 60%, #46554c);
-    border: 1px solid #49564d; border-radius: 15px; padding: 17px 20px;
+    border: 1px solid #49564d; border-radius: 15px; padding: 10px 15px;
 }
-.headline { font-size: 30px; font-weight: 800; letter-spacing: -0.5px; }
-.hero-icon { background: #35413a; color: #e2e9dd; border: 1px solid #627167;
-    padding: 11px; border-radius: 999px; }
-.hero-large { background: #dce9d6; color: #27392c; padding: 14px; }
+.headline { font-size: 23px; font-weight: 800; letter-spacing: -0.5px; }
 .muted { color: @muted; }
 .section { font-size: 17px; font-weight: 750; }
 .stat { border-radius: 11px; color: #222a25; padding: 10px 12px; }
@@ -62,6 +67,10 @@ window.cleaner { background: #191b1c; color: @ink; font-family: Cantarell, sans-
 .results list { background: transparent; color: @ink; }
 .table-head { background: #292c2b; color: #c3c7c1; padding: 8px 14px; font-size: 11px;
     font-weight: 750; letter-spacing: 1.1px; border-bottom: 1px solid @line; }
+.column-button { background: transparent; color: @ink; box-shadow: none; border: 0; padding: 2px; }
+.column-button:hover { background: #393f3a; }
+.project-name { font-weight: 800; }
+.item-path { font-size: 11px; }
 .result { padding: 7px 13px; border-bottom: 1px solid #343735; }
 .result:hover { background: #303632; }
 .result.picked { background: #344138; }
@@ -101,7 +110,25 @@ class CleanerApp(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID,
                          flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.config = Path(GLib.get_user_config_dir()) / "devcleaner" / "settings.json"
+        self.log = Path(GLib.get_user_state_dir()) / "devcleaner" / "trash.jsonl"
         self.home = Path.home().resolve()
+        self.ignore = ()
+        self.settings_error = ""
+        try:
+            config = json.loads(self.config.read_text(encoding="utf-8"))
+            self.home, self.ignore = self.parse_settings(config["root"], config.get("ignore", []))
+        except FileNotFoundError:
+            pass
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
+            self.settings_error = f"Could not load scan settings. {error}"
+        self.scan_cancel = None
+        self.scan_pulse = 0
+        self.size_cache = {}
+        self.sort_column = 2
+        self.descending = False
+        self.bulk = False
+        self.header_handler = None
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.items = []
         self.rows = {}
@@ -136,6 +163,9 @@ class CleanerApp(Gtk.Application):
         self.search.update_property([Gtk.AccessibleProperty.LABEL], ["Search scan results"])
         self.search.connect("search-changed", self.update_filter)
         header.set_title_widget(self.search)
+        self.settings = Gtk.Button(label="Settings")
+        self.settings.connect("clicked", self.show_settings)
+        header.pack_end(self.settings)
         self.window.set_titlebar(header)
 
         layout = Gtk.Box()
@@ -146,67 +176,72 @@ class CleanerApp(Gtk.Application):
             getattr(main, f"set_margin_{side}")(16)
         layout.append(main)
 
-        hero = Gtk.Box(spacing=16)
+        hero = Gtk.Box(spacing=12)
         hero.add_css_class("hero")
-        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
-        intro.append(label("STORAGE OVERVIEW", "eyebrow"))
-        headline = label("Developer cleanup", "headline")
-        headline.set_wrap(True)
-        intro.append(headline)
-        detail = label("Find generated files and choose what to clear.", "muted")
+        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+        intro.append(label("Developer cleanup", "headline"))
+        detail = label("Review generated files before clearing them.", "muted")
         detail.set_wrap(True)
         intro.append(detail)
-        actions = Gtk.Box(spacing=8, margin_top=4)
-        self.scan = Gtk.Button(label="Scan home")
+        hero.append(intro)
+        self.scan = Gtk.Button(label="Scan location", valign=Gtk.Align.CENTER)
         self.scan.add_css_class("scan")
         self.scan.connect("clicked", self.start_scan)
-        actions.append(self.scan)
-        self.spinner = Gtk.Spinner()
-        actions.append(self.spinner)
-        intro.append(actions)
-        hero.append(intro)
-        artwork = Gtk.Grid(column_spacing=6, row_spacing=6, valign=Gtk.Align.CENTER)
-        for symbol, col, row, large in (
-            ("folder-symbolic", 0, 0, False),
-            ("drive-harddisk-symbolic", 1, 0, True),
-            ("package-x-generic-symbolic", 0, 1, False),
-            ("document-open-recent-symbolic", 2, 1, False),
-        ):
-            image = Gtk.Image.new_from_icon_name(symbol)
-            image.set_pixel_size(31 if large else 18)
-            image.add_css_class("hero-icon")
-            if large:
-                image.add_css_class("hero-large")
-            artwork.attach(image, col, row, 1, 2 if large else 1)
-        hero.append(artwork)
+        hero.append(self.scan)
         main.append(hero)
 
+        self.progress_row = Gtk.Box(spacing=8, visible=False)
+        self.progress = Gtk.ProgressBar(hexpand=True, show_text=True, valign=Gtk.Align.CENTER)
+        self.progress_row.append(self.progress)
+        self.cancel_scan = Gtk.Button(label="Cancel scan")
+        self.cancel_scan.connect("clicked", self.stop_scan)
+        self.progress_row.append(self.cancel_scan)
+        main.append(self.progress_row)
+
         stats = Gtk.Box(spacing=9, homogeneous=True)
-        self.metric = self.add_stat(stats, "Folder disk usage", "disk", "drive-harddisk-symbolic")
+        self.metric = self.add_stat(stats, "Estimated reclaimable · folders", "disk", "drive-harddisk-symbolic")
         self.folder_count = self.add_stat(stats, "Folders found", "folders", "folder-symbolic")
         self.image_count = self.add_stat(stats, "Docker images", "docker", "package-x-generic-symbolic")
         self.selected_count = self.add_stat(stats, "Selected items", "selection", "object-select-symbolic")
         main.append(stats)
 
+        results_heading = Gtk.Box(spacing=8)
         self.results_title = label("Scan results", "section")
-        main.append(self.results_title)
+        self.results_title.set_hexpand(True)
+        results_heading.append(self.results_title)
+        self.select_category = Gtk.Button(label="Select all in category", visible=False)
+        self.select_category.connect("clicked", self.select_all_category)
+        results_heading.append(self.select_category)
+        main.append(results_heading)
 
         table = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         table.add_css_class("results")
-        columns = Gtk.Box()
+        columns = Gtk.Box(spacing=9)
         columns.add_css_class("table-head")
-        name = label("TYPE / LOCATION")
-        name.set_hexpand(True)
-        columns.append(name)
-        columns.append(label("SIZE"))
+        self.select_visible = Gtk.CheckButton(width_request=23)
+        self.select_visible.set_tooltip_text("Select all visible results")
+        self.select_visible.update_property([Gtk.AccessibleProperty.LABEL], ["Select all visible results"])
+        self.header_handler = self.select_visible.connect("toggled", self.select_all_visible)
+        columns.append(self.select_visible)
+        self.sort_buttons = []
+        for index, (title, _, width) in enumerate(SORTS):
+            button = Gtk.Button(label=title, width_request=width, hexpand=index == 0)
+            button.add_css_class("column-button")
+            if index == 2:
+                button.set_tooltip_text("Newest change inside each folder. Docker uses the image creation date.")
+            button.connect("clicked", self.change_sort, index)
+            self.sort_buttons.append(button)
+            columns.append(button)
+        self.update_sort_labels()
         table.append(columns)
-        scroller = Gtk.ScrolledWindow(vexpand=True, min_content_height=170)
+        scroller = Gtk.ScrolledWindow(vexpand=True, min_content_height=120)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.results = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.results.set_filter_func(self.visible_row)
+        self.results.set_sort_func(self.compare_rows)
         self.results.connect("row-activated", self.activate_row)
         empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, valign=Gtk.Align.CENTER)
-        empty.set_size_request(-1, 155)
+        empty.set_size_request(-1, 105)
         icon = Gtk.Image.new_from_icon_name("system-search-symbolic")
         icon.set_pixel_size(28)
         icon.add_css_class("empty-icon")
@@ -223,7 +258,7 @@ class CleanerApp(Gtk.Application):
         table.append(scroller)
         main.append(table)
 
-        self.status = label("Folders move to Trash after you confirm cleanup.", "muted")
+        self.status = label(self.settings_error or "Folders move to Trash after you confirm cleanup.", "muted")
         self.status.set_wrap(True)
         main.append(self.status)
 
@@ -250,7 +285,8 @@ class CleanerApp(Gtk.Application):
         sidebar.add_css_class("sidebar")
         sidebar.append(label("SCAN CATEGORIES", "sidebar-title"))
         group = None
-        for (title, icon), category in zip(FILTERS, (None, *CATEGORIES)):
+        for category, icon in zip((None, *CATEGORIES), FILTER_ICONS):
+            title = category or "All results"
             button = Gtk.ToggleButton()
             row = Gtk.Box(spacing=8)
             row.append(Gtk.Image.new_from_icon_name(icon))
@@ -266,10 +302,10 @@ class CleanerApp(Gtk.Application):
         spacer = Gtk.Box(vexpand=True)
         sidebar.append(spacer)
         sidebar.append(label("SCAN LOCATION", "sidebar-title"))
-        scope = label(str(self.home), "path", "muted", "scope")
-        scope.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-        scope.set_tooltip_text(str(self.home))
-        sidebar.append(scope)
+        self.scope = label(str(self.home), "path", "muted", "scope")
+        self.scope.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.scope.set_tooltip_text(str(self.home))
+        sidebar.append(self.scope)
         return sidebar
 
     @staticmethod
@@ -296,7 +332,6 @@ class CleanerApp(Gtk.Application):
 
     def set_busy(self, busy):
         self.busy = busy
-        self.spinner.set_spinning(busy)
         self.update_empty()
         self.update_controls()
 
@@ -307,9 +342,15 @@ class CleanerApp(Gtk.Application):
         def receive(future):
             try:
                 finish(future.result())
+            except ScanCancelled:
+                finish(None)
             except Exception as error:
                 self.status.set_text(f"Operation failed. {error}")
             finally:
+                if self.scan_cancel is not None:
+                    self.scan_cancel = None
+                    GLib.source_remove(self.scan_pulse)
+                    self.progress_row.set_visible(False)
                 self.set_busy(False)
                 self.release()
             return GLib.SOURCE_REMOVE
@@ -317,70 +358,134 @@ class CleanerApp(Gtk.Application):
         self.pool.submit(work).add_done_callback(lambda future: GLib.idle_add(receive, future))
 
     def start_scan(self, _button):
-        self.status.set_text("Scanning folders and checking Docker…")
+        self.status.set_text("Scanning selected location…")
+        self.scan_cancel = token = Event()
+        self.progress.set_text("Starting scan…")
+        self.progress_row.set_visible(True)
+        self.cancel_scan.set_sensitive(True)
+
+        def pulse():
+            self.progress.pulse()
+            return GLib.SOURCE_CONTINUE
+
+        self.scan_pulse = GLib.timeout_add(100, pulse)
+
+        def report(visited, found):
+            if self.scan_cancel is token and not token.is_set():
+                self.progress.set_text(f"{visited:,} folders checked · {found:,} candidates")
+            return GLib.SOURCE_REMOVE
 
         def work():
-            items, skipped = scan_home(self.home)
+            items, skipped = scan_home(self.home, ignore=self.ignore, cancel=token,
+                                       progress=lambda n, count: GLib.idle_add(report, n, count),
+                                       cache=self.size_cache)
             try:
-                engine, images = docker_images()
+                engine, images = docker_images(token)
                 return items + images, skipped, engine, ""
             except FileNotFoundError:
                 return items, skipped, None, "Docker CLI unavailable."
             except (OSError, RuntimeError, ValueError, KeyError, TimeoutExpired):
-                return items, skipped, None, "Docker scan unavailable. Check that the daemon is running and accessible."
+                return items, skipped, None, "Docker scan unavailable."
 
         def finish(result):
+            if token.is_set() or result is None:
+                self.status.set_text("Scan cancelled. Previous results are still available.")
+                return
             items, skipped, self.engine, message = result
             self.scanned = True
             self.selected.clear()
             self.show_items(items)
-            status = f"{len(items)} candidates found."
+            status = f"{len(items)} total results"
             if skipped:
-                status += f" {skipped} unreadable or out-of-scope entries skipped."
-            self.status.set_text(f"{status} {message}".strip())
+                status += f" · {skipped} folders could not be read"
+            self.status.set_text(f"{status}. {message}".strip())
 
         self.run_task(work, finish)
 
+    def stop_scan(self, _button):
+        self.scan_cancel.set()
+        self.cancel_scan.set_sensitive(False)
+        self.progress.set_text("Cancelling…")
+
     @staticmethod
-    def location(item, home):
-        if item.identity is None:
-            return item.location
-        path = str(Path("~") / Path(item.location).relative_to(home))
-        return path.encode("utf-8", "replace").decode("utf-8")
+    def display_path(item):
+        return os.fsencode(item.location).decode("utf-8", "replace") if item.identity is not None else ""
+
+    @staticmethod
+    def display_name(item):
+        return os.fsencode(item.name).decode("utf-8", "replace")
+
+    @staticmethod
+    def date_text(item):
+        return time.strftime("%Y-%m-%d", time.localtime(item.modified)) if item.modified else "—"
+
+    def compare_rows(self, left, right):
+        key = SORTS[self.sort_column][1]
+        x, y = key(left.item), key(right.item)
+        if self.sort_column == 2 and bool(x) != bool(y):
+            return -1 if x else 1
+        order = (x > y) - (x < y)
+        if self.descending:
+            order = -order
+        return order or ((left.item.location > right.item.location) - (left.item.location < right.item.location))
+
+    def change_sort(self, _button, column):
+        self.descending = not self.descending if column == self.sort_column else column == 3
+        self.sort_column = column
+        self.update_sort_labels()
+        self.results.invalidate_sort()
+
+    def update_sort_labels(self):
+        for index, (title, _, _) in enumerate(SORTS):
+            suffix = (" ↓" if self.descending else " ↑") if index == self.sort_column else ""
+            self.sort_buttons[index].set_label(title + suffix)
 
     def show_items(self, items):
         for row, _check in self.rows.values():
             self.results.remove(row)
         self.rows.clear()
-        self.items = sorted(items, key=lambda item: (-item.size, item.location))
+        self.items = list(items)
         for item in self.items:
             row = Gtk.ListBoxRow()
             row.item = item
-            row.search_text = f"{item.location} {item.category}".casefold()
-            content = Gtk.Box(spacing=12)
+            row.search_text = f"{item.name} {self.display_path(item)} {item.category}".casefold()
+            content = Gtk.Box(spacing=9)
             content.add_css_class("result")
             if item in self.selected:
                 content.add_css_class("picked")
-            check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            check = Gtk.CheckButton(valign=Gtk.Align.CENTER, width_request=23)
             check.set_active(item in self.selected)
-            path = self.location(item, self.home)
-            check.update_property([Gtk.AccessibleProperty.LABEL], [f"Select {path}"])
+            path = self.display_path(item)
+            name = self.display_name(item)
+            check.update_property([Gtk.AccessibleProperty.LABEL], [f"Select {path or name}"])
             check.connect("toggled", self.toggle, item)
             content.append(check)
-            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
-            details.append(label(item.category, "kind"))
-            location = label(path, "path")
-            location.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
-            location.set_tooltip_text(path)
-            details.append(location)
+            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+            project = label(name, "project-name")
+            project.set_ellipsize(Pango.EllipsizeMode.END)
+            details.append(project)
+            if path:
+                location = label(path, "path", "muted", "item-path")
+                location.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                location.set_tooltip_text(path)
+                details.append(location)
             content.append(details)
-            content.append(label(pretty(item.size), "size"))
+            for text, width, style in (
+                (item.category, 148, "kind"), (self.date_text(item), 120, "path"),
+                (pretty(item.size), 99, "size"),
+            ):
+                cell = label(text, style)
+                cell.set_size_request(width, -1)
+                cell.set_ellipsize(Pango.EllipsizeMode.END)
+                if style == "size":
+                    cell.set_xalign(1)
+                content.append(cell)
             row.set_child(content)
             self.rows[item] = (row, check)
             self.results.append(row)
         folders = [item for item in items if item.identity is not None]
-        self.metric.set_text(pretty(sum(item.size for item in folders)))
-        self.folder_count.set_text(str(len(folders)))
+        self.metric.set_text(pretty(sum(item.size for item in folders)) if self.scanned else "—")
+        self.folder_count.set_text(str(len(folders)) if self.scanned else "—")
         self.image_count.set_text(str(len(items) - len(folders)) if self.engine else "—")
         self.update_empty()
         self.update_controls()
@@ -392,10 +497,11 @@ class CleanerApp(Gtk.Application):
         self.query = self.search.get_text().strip().casefold()
         self.update_empty()
         self.results.invalidate_filter()
+        self.update_controls()
 
     def update_empty(self):
         if self.busy and not self.scanned:
-            title, detail = "Scanning your home folder…", "This may take a moment on large drives."
+            title, detail = "Scanning selected location…", "This may take a moment on large drives."
         elif not self.scanned:
             title, detail = "Ready to scan", "Find dependencies, Python environments, caches, and Docker images."
         elif self.query or self.category:
@@ -417,96 +523,248 @@ class CleanerApp(Gtk.Application):
         else:
             self.selected.discard(item)
             content.remove_css_class("picked")
-        self.update_controls()
+        if not self.bulk:
+            self.update_controls()
 
     def update_controls(self):
         selected = len(self.selected)
         size = sum(item.size for item in self.selected if item.identity is not None)
         self.summary.set_text(f"{selected} selected · {pretty(size)} in folders" if selected else "0 selected")
-        self.scan.set_label("Scan again" if self.scanned else "Scan home")
+        self.scan.set_label("Scan again" if self.scanned else "Scan location")
         self.scan.set_sensitive(not self.busy)
         self.results.set_sensitive(not self.busy)
         self.search.set_sensitive(bool(self.items))
         self.selected_count.set_text(str(selected))
         self.clear.set_sensitive(bool(selected) and not self.busy)
         self.remove.set_sensitive(bool(selected) and not self.busy)
+        self.settings.set_sensitive(not self.busy)
+        visible = self.visible_items()
+        count = len(self.selected.intersection(visible))
+        with self.select_visible.handler_block(self.header_handler):
+            self.select_visible.set_active(bool(visible) and count == len(visible))
+        self.select_visible.set_inconsistent(0 < count < len(visible))
+        self.select_visible.set_sensitive(bool(visible) and not self.busy)
+        self.select_category.set_visible(self.category is not None)
+        self.select_category.set_sensitive(not self.busy and any(
+            item.category == self.category and item not in self.selected for item in self.items
+        ))
+
+    def visible_items(self):
+        return [item for item, (row, _) in self.rows.items() if self.visible_row(row)]
+
+    def select_items(self, items, active):
+        self.bulk = True
+        try:
+            for item in items:
+                self.rows[item][1].set_active(active)
+        finally:
+            self.bulk = False
+        self.update_controls()
+
+    def select_all_visible(self, button):
+        self.select_items(self.visible_items(), button.get_active())
+
+    def select_all_category(self, _button):
+        self.select_items([item for item in self.items if item.category == self.category], True)
 
     def clear_selection(self, _button):
-        for item in tuple(self.selected):
-            self.rows[item][1].set_active(False)
+        self.select_items(tuple(self.selected), False)
 
-    def confirm(self, _button):
-        selected = [item for item in self.items if item in self.selected]
-        folders = sum(item.identity is not None for item in selected)
-        images = len(selected) - folders
-        actions = []
-        if folders:
-            actions.append(f"Move {folders} selected folder(s) to Trash.")
-        if images:
-            actions.append(f"Permanently remove {images} selected dangling Docker image(s).")
-        dialog = Gtk.Dialog(title="Review cleanup", transient_for=self.window, modal=True)
+    @staticmethod
+    def parse_settings(root, ignored):
+        if not isinstance(root, str) or not isinstance(ignored, list) or not all(isinstance(path, str) for path in ignored):
+            raise ValueError("Invalid scan location or ignore list.")
+        if not root.strip():
+            raise ValueError("Enter a scan location.")
+        location = Path(os.path.abspath(Path(root.strip()).expanduser()))
+        with open_absolute(location):
+            pass
+        rules = []
+        for value in ignored:
+            if value.strip():
+                path = Path(value.strip()).expanduser()
+                rules.append(Path(os.path.abspath(location / path)))
+        return location, tuple(dict.fromkeys(rules))
+
+    def show_settings(self, _button):
+        dialog = Gtk.Dialog(title="Scan settings", transient_for=self.window, modal=True)
         dialog.add_css_class("cleaner")
-        dialog.set_default_size(575, 350)
-        panel = dialog.get_content_area()
-        panel.set_spacing(12)
+        dialog.set_default_size(520, 300)
+        content = dialog.get_content_area()
+        content.set_spacing(8)
         for side in ("top", "bottom", "start", "end"):
-            getattr(panel, f"set_margin_{side}")(16)
-        instructions = label("\n".join(actions))
-        instructions.set_wrap(True)
-        panel.append(instructions)
-        review = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        review.add_css_class("results")
-        for item in selected:
-            path = label(self.location(item, self.home), "path")
-            path.set_wrap(True)
-            path.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-            path.set_selectable(True)
-            path.set_margin_top(5)
-            path.set_margin_bottom(5)
-            review.append(Gtk.ListBoxRow(child=path, activatable=False, selectable=False))
-        scroll = Gtk.ScrolledWindow(child=review, vexpand=True)
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        panel.append(scroll)
-        cancel = dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        action = "Remove selected" if images else "Move to Trash"
-        dialog.add_button(action, Gtk.ResponseType.OK).add_css_class("destructive-action")
-        dialog.set_default_response(Gtk.ResponseType.CANCEL)
-        cancel.grab_focus()
+            getattr(content, f"set_margin_{side}")(16)
+        content.append(label("Scan location", "section"))
+        root = Gtk.Entry(text=str(self.home))
+        root.update_property([Gtk.AccessibleProperty.LABEL], ["Scan location"])
+        content.append(root)
+        content.append(label("Ignored paths", "section"))
+        content.append(label("Enter one absolute or scan-relative path per line.", "muted"))
+        view = Gtk.TextView(wrap_mode=Gtk.WrapMode.CHAR)
+        view.update_property([Gtk.AccessibleProperty.LABEL], ["Ignored paths"])
+        buffer = view.get_buffer()
+        buffer.set_text("\n".join(map(str, self.ignore)))
+        content.append(Gtk.ScrolledWindow(child=view, vexpand=True, min_content_height=90))
+        error = label("")
+        error.set_wrap(True)
+        content.append(error)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Save settings", Gtk.ResponseType.OK)
 
-        def response(widget, answer):
-            widget.destroy()
+        def response(_widget, answer):
             if answer == Gtk.ResponseType.OK:
-                self.start_cleanup(selected)
+                try:
+                    rules = buffer.get_text(*buffer.get_bounds(), False).splitlines()
+                    home, ignore = self.parse_settings(root.get_text(), rules)
+                    self.config.parent.mkdir(parents=True, exist_ok=True)
+                    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.config.parent,
+                                            delete=False) as stream:
+                        temporary = Path(stream.name)
+                        try:
+                            json.dump({"root": str(home), "ignore": list(map(str, ignore))}, stream)
+                            stream.flush()
+                            temporary.replace(self.config)
+                        finally:
+                            temporary.unlink(missing_ok=True)
+                except (OSError, RuntimeError, ValueError) as exc:
+                    error.set_text(f"Cannot save settings. {exc}")
+                    return
+                if (home, ignore) != (self.home, self.ignore):
+                    self.home, self.ignore = home, ignore
+                    self.scope.set_text(str(home))
+                    self.scope.set_tooltip_text(str(home))
+                    self.scanned = False
+                    self.selected.clear()
+                    self.engine = None
+                    self.size_cache.clear()
+                    self.show_items([])
+                    self.status.set_text("Settings saved. Scan to refresh the results.")
+            dialog.destroy()
 
         dialog.connect("response", response)
         dialog.present()
 
-    def start_cleanup(self, selected):
-        self.status.set_text("Cleaning up selected items…")
+    def confirm(self, _button):
+        selected = [item for item in self.items if item in self.selected]
+        folders = [item for item in selected if item.identity is not None]
+        images = [item for item in selected if item.identity is None]
+        recent = [item for item in folders if item.modified > time.time() - RECENT_AGE]
+        dialog = Gtk.Dialog(title="Review cleanup", transient_for=self.window, modal=True)
+        dialog.add_css_class("cleaner")
+        dialog.set_default_size(650, 410)
+        panel = dialog.get_content_area()
+        panel.set_spacing(9)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(panel, f"set_margin_{side}")(16)
+        panel.append(label("Review cleanup", "headline"))
+        panel.append(label(f"{len(selected)} items · {pretty(sum(item.size for item in selected))} listed total", "size"))
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for title, group in (("Folders to Trash", folders), ("Docker images to remove permanently", images)):
+            if not group:
+                continue
+            details.append(label(title, "section"))
+            for item in group:
+                row = Gtk.Box(spacing=14)
+                path = self.display_path(item) or self.display_name(item)
+                suffix = "  ·  Modified within 7 days" if item in recent else ""
+                name = label(path + suffix, "path")
+                name.set_wrap(True)
+                name.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                name.set_selectable(True)
+                name.set_hexpand(True)
+                row.append(name)
+                row.append(label(pretty(item.size), "size"))
+                details.append(row)
+        scroll = Gtk.ScrolledWindow(child=details, vexpand=True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        panel.append(scroll)
+        allow_recent = Gtk.CheckButton(label="Include folders modified within the last 7 days")
+        if recent:
+            panel.append(allow_recent)
+        panel.append(label("Dry run checks eligibility without moving folders or removing images.", "muted"))
+        cancel = dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Dry run", Gtk.ResponseType.APPLY)
+        apply = dialog.add_button("Clean up selected" if images else "Move to Trash", Gtk.ResponseType.OK)
+        apply.add_css_class("destructive-action")
+        if recent:
+            apply.set_sensitive(False)
+            allow_recent.connect("toggled", lambda check: apply.set_sensitive(check.get_active()))
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+
+        def response(widget, answer):
+            widget.destroy()
+            if answer in (Gtk.ResponseType.OK, Gtk.ResponseType.APPLY):
+                approved = recent if allow_recent.get_active() else ()
+                self.start_cleanup(selected, dry_run=answer == Gtk.ResponseType.APPLY, recent=approved)
+
+        dialog.connect("response", response)
+        dialog.present()
+        cancel.grab_focus()
+
+    def write_audit(self, action, item, size):
+        self.log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.log.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"time": time.time(), "action": action,
+                                     "path": item.location, "bytes": size}) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    def start_cleanup(self, selected, *, dry_run=False, recent=()):
+        self.status.set_text("Checking selected items…" if dry_run else "Cleaning up selected items…")
 
         def trash(path):
             Gio.File.new_for_path(path).trash(None)
 
         def finish(result):
-            removed, failures = result
-            removed = set(removed)
-            self.selected.difference_update(removed)
-            self.show_items([item for item in self.items if item not in removed])
-            self.status.set_text(f"Cleaned up {len(removed)} items. {len(failures)} failed.")
+            removed, failures, folder_bytes, image_bytes, audit_errors = result
             if failures:
-                details = "\n\n".join(
-                    f"{self.location(item, self.home)}\n{error}" for item, error in failures[:5]
-                )
-                if len(failures) > 5:
-                    details += f"\n\n…and {len(failures) - 5} more."
-                dialog = Gtk.MessageDialog(
-                    transient_for=self.window, modal=True, text="Some items could not be cleaned up",
-                    secondary_text=details, buttons=Gtk.ButtonsType.CLOSE,
-                )
-                dialog.connect("response", lambda widget, _answer: widget.destroy())
-                dialog.present()
+                failed_paths = {Path(item.location) for item, _ in failures if item.identity is not None}
+                self.size_cache = {key: value for key, value in self.size_cache.items()
+                                   if key[0] not in failed_paths}
+            if not dry_run:
+                self.selected.difference_update(removed)
+                self.show_items([item for item in self.items if item not in removed])
+            summary = f"Dry run · {len(removed)} eligible · {len(failures)} blocked" if dry_run else (
+                f"Cleanup complete · {len(removed)} processed · {len(failures)} failed"
+            )
+            if folder_bytes:
+                summary += f" · {pretty(folder_bytes)} {'eligible for' if dry_run else 'moved to'} Trash"
+            if image_bytes:
+                summary += f" · {pretty(image_bytes)} Docker {'eligible' if dry_run else 'removed'} (listed size)"
+            if audit_errors:
+                summary += " · Trash log could not be fully written"
+            self.status.set_text(summary)
+            dialog = Gtk.Dialog(title="Dry run results" if dry_run else "Cleanup results",
+                                transient_for=self.window, modal=True)
+            dialog.add_css_class("cleaner")
+            dialog.set_default_size(600, 260)
+            panel = dialog.get_content_area()
+            panel.set_spacing(10)
+            for side in ("top", "bottom", "start", "end"):
+                getattr(panel, f"set_margin_{side}")(16)
+            headline = label(summary, "section")
+            headline.set_wrap(True)
+            panel.append(headline)
+            messages = []
+            if folder_bytes and not dry_run:
+                messages.append("Empty Trash to reclaim the folder space.")
+            if image_bytes:
+                messages.append("Docker layers may be shared. Actual space recovered can vary.")
+            for item, error in failures:
+                messages.append(f"{self.display_path(item) or self.display_name(item)}\n{error}")
+            messages.extend(audit_errors)
+            if messages:
+                report = label("\n\n".join(messages))
+                report.set_wrap(True)
+                report.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                report.set_selectable(True)
+                panel.append(Gtk.ScrolledWindow(child=report, vexpand=True))
+            dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+            dialog.connect("response", lambda widget, _answer: widget.destroy())
+            dialog.present()
 
-        self.run_task(lambda: cleanup(selected, self.home, self.engine, trash), finish)
+        self.run_task(lambda: cleanup(selected, self.home, self.engine, trash, dry_run=dry_run,
+                                      recent=recent, ignore=self.ignore, audit=self.write_audit), finish)
 
     def do_shutdown(self):
         self.pool.shutdown(wait=False)
